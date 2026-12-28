@@ -3,6 +3,7 @@
 // Uses the service role client — no user session exists in cron context.
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import { checkCronAuth } from '@/lib/cron-secret'
 
 function getServiceClient() {
   return createClient(
@@ -12,9 +13,21 @@ function getServiceClient() {
 }
 
 export async function GET(req: Request) {
-  // Verify this is being called by Vercel Cron (or your own cron runner)
-  const authHeader = req.headers.get('authorization')
-  if (authHeader !== `Bearer ${process.env.CRON_SECRET}`) {
+  // Verify this is being called by Vercel Cron (or your own cron runner).
+  // Fail closed: a missing/placeholder CRON_SECRET is a misconfiguration,
+  // never a match for a literal "Bearer undefined" header.
+  const auth = checkCronAuth(
+    req.headers.get('authorization'),
+    process.env.CRON_SECRET
+  )
+  if (auth === 'misconfigured') {
+    console.error('[cron] CRON_SECRET is not configured')
+    return NextResponse.json(
+      { error: 'Cron secret is not configured' },
+      { status: 500 }
+    )
+  }
+  if (auth !== 'ok') {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   }
 
